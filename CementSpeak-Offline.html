@@ -128,7 +128,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
     <div class="topbar-row">
       <div>
         <div class="brand-title">Cement<span>Speak</span> AI</div>
-        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس</div>
+        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v2</div>
       </div>
       <div class="status-chip"><span class="status-dot"></span><span>بدون إنترنت</span></div>
     </div>
@@ -801,6 +801,102 @@ document.getElementById('exportBtn').addEventListener('click', ()=>{
   toast('اتحفظ التقرير');
 });
 
+/* ===== v2 fixes: logical cues, reliable mic, real voice ===== */
+const TERMS=['raw mill','coal mill','cement mill','kiln','crusher','conveyor','preheater','cooler','silo','bag filter','gearbox','hydraulic pressure','bearing','fan','clinker','separator','feeder','motor','pump','valve','burner'];
+function cueFor(t,cat){
+  const s=t.trim(), l=s.toLowerCase(), term=TERMS.find(x=>l.includes(x));
+  const R=(a,b)=>[pick(a),pick(b)];
+  const personal=()=>R(["Tell me about yourself and your experience.","Tell me about your role."],["Thank you, that's helpful.","Good, thank you."]);
+  if(/\?$/.test(s)) return R(["Go ahead, ask me.","I'm listening. What would you like to know?"],["Good question. Let me check and come back to you.","Let me look into that."]);
+  if(/^(good (morning|afternoon|evening)|hello|hi)\b/.test(l)) return R(["Hello! Nice to see you.","Welcome."],["Great, let's start."]);
+  if(/^(during|in) my shift|^my shift/.test(l)) return R(["How was your shift?","Anything to report from your shift?"],["OK, thanks for the handover."]);
+  if(cat==='interview') return personal();
+  if(/\b(can't|cannot|won't|unable|not possible|impossible)\b/.test(l)) return R(["Is that possible?","Can we do that?"],["I see. Let's find another way.","I understand."]);
+  if(/^(if|when)\b/.test(l)) return R(["What if it keeps happening?","What if that doesn't work?"],["OK, that makes sense."]);
+  if(/^(we need|we have to|we should|we must|let's)\b/.test(l)) return R(["So, what do you suggest?","What do we do now?"],["OK, let's do that.","Agreed."]);
+  if(/^(i'll|i will|i'm going to|i am going to)\b/.test(l)) return R(["Can you take care of this?","Who will handle it?"],["Good, thank you."]);
+  if(/^(i|we)('ve| have) (\w+ed|been|done|seen|found|made|taken|gone|put|set|run)\b/.test(l)||/^(i|we) (checked|replaced|inspected|started|stopped|adjusted)\b/.test(l)) return R(["What have you done so far?","What happened?"],["OK, thanks for letting me know.","Good, noted."]);
+  if(/^(i am|i'm|we are|we're) \w+ing\b/.test(l)) return R(["What are you doing right now?"],["OK, good. Keep me posted."]);
+  if(/^(my|i am|i'm|i have|i work)\b/.test(l)) return personal();
+  if(/^(check|increase|decrease|reduce|open|close|start|stop|make sure|please|inspect|replace|monitor|reset|adjust|keep|wait|call|inform|report|use|wear|avoid|do not|don't)\b/.test(l)) return R(["What should I do?","What's the next step?"],["Understood. I'll do it right away.","OK, I'll take care of it."]);
+  if(term) return R(["What's happening with the "+term+"?","How is the "+term+" doing?"],["I see. Keep me updated.","OK, let me look into it."]);
+  const d={equipment:["What's the situation?"],maintenance:["What's the maintenance status?"],safety:["Any safety concerns?"],meetings:["Any update on this?"],quality:["What do the quality results show?"],handover:["Anything to report?"],logistics:["What's the status on dispatch?"]}[cat]||["What's the situation?"];
+  return R(d,["Understood.","OK, noted.","Thanks for the update."]);
+}
+function buildLocalScenario(picked,catKey,roleName){
+  const f=CAT_FLAVOR[catKey]||CAT_FLAVOR.equipment, turns=[{speaker:'AI',text:f.intro}];
+  picked.forEach(p=>{const [q,a]=cueFor(p.text,catKey);turns.push({speaker:'AI',text:q},{speaker:'YOU',text:p.text,sentenceId:p.id},{speaker:'AI',text:a});});
+  turns.push({speaker:'AI',text:f.outro});
+  return {title:pick(f.titles),role_name:roleName,category:catKey,turns};
+}
+/* mic: no getUserMedia probe; live captions; tap-to-talk fallback; clear errors */
+let needGesture=false;
+async function probeMic(){return SR?{ok:true}:{ok:false,msg:'المتصفح ده مش بيدعم التعرف على الصوت. اكتب اللي هتقوله بدل الكلام.'};}
+function micHelp(c){return {'not-allowed':'الميكروفون ممنوع. من Chrome: إعدادات الموقع ← الميكروفون ← السماح لهذا الموقع.','service-not-allowed':'خدمة التعرف على الصوت مش متاحة على الجهاز.','no-speech':'مسمعتش صوت. اضغط 🎙️ وكلّم تاني.','audio-capture':'مفيش ميكروفون شغال.','network':'التعرف على الصوت محتاج إنترنت (أو حزمة أوفلاين من إعدادات جوجل).','language-not-supported':'اللغة دي مش متاحة للتعرف على الصوت.'}[c]||('مشكلة في الميكروفون ('+c+')');}
+function handleYouTurn(turn){
+  setStatus('دورك'); document.getElementById('callAvatar').classList.remove('pulse');
+  setCaption('YOU','قول: <b style="color:var(--text);">'+escapeHtml(turn.text)+'</b>',true);
+  const mic=document.getElementById('micCallBtn'), tf=document.getElementById('typeFallback'), input=document.getElementById('typedAnswer2');
+  mic.onclick=()=>runRecognition(turn,false); input.value='';
+  document.getElementById('typedSend2').onclick=()=>{const v=input.value.trim(); if(v){tf.style.display='none';handleAttempt(turn,v);}};
+  if(!SR||useTyping){tf.style.display='flex';return;}
+  if(needGesture){setStatus('اضغط 🎙️ وتكلم');mic.style.animation='pulse 1.1s infinite';return;}
+  setTimeout(()=>runRecognition(turn,true),700);
+}
+function runRecognition(turn,auto){
+  if(listening) return;
+  const mic=document.getElementById('micCallBtn'), av=document.getElementById('callAvatar');
+  const done=()=>{listening=false;mic.classList.remove('listening');av.classList.remove('listening','pulse');};
+  try{
+    const r=recognition=new SR(); r.lang=document.getElementById('accentSelect').value; r.interimResults=true; r.maxAlternatives=1;
+    if(!navigator.onLine){try{r.processLocally=true;}catch(e){}}
+    let txt='';
+    listening=true; mic.style.animation=''; mic.classList.add('listening'); av.classList.add('listening','pulse'); setStatus('بيسمعك... اتكلم');
+    r.onresult=e=>{txt='';for(let i=0;i<e.results.length;i++)txt+=e.results[i][0].transcript;
+      setCaption('YOU','<span style="color:var(--text-muted)">'+escapeHtml(txt)+'…</span>',false);
+      if(e.results[e.results.length-1].isFinal) r.stop();};
+    r.onerror=e=>{done(); if(e.error==='aborted') return;
+      if(e.error==='not-allowed'&&auto&&!needGesture){needGesture=true;setStatus('اضغط 🎙️ وتكلم');mic.style.animation='pulse 1.1s infinite';return;}
+      document.getElementById('micBanner').innerHTML='<div class="mic-banner">🎙️ '+micHelp(e.error)+'</div>';
+      document.getElementById('typeFallback').style.display='flex'; setStatus('جرّب تاني أو اكتب');};
+    r.onend=()=>{done(); if(txt.trim()) handleAttempt(turn,txt.trim());};
+    r.start();
+  }catch(e){done();useTyping=true;document.getElementById('typeFallback').style.display='flex';}
+}
+/* voice: Gemini real-person voice (cached for offline replay), fallback to device UK voice */
+let actx=null; const ACC={'en-GB':'British','en-US':'American','en-IN':'Indian'};
+document.addEventListener('pointerdown',()=>{try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume();}catch(e){}},{once:true});
+async function geminiSpeak(text){
+  const key=getGeminiKey(); if(!key||!window.caches) return false;
+  try{
+    const acc=ACC[document.getElementById('accentSelect').value]||'British';
+    const c=await caches.open('cs-tts'), req=new Request('https://tts.local/'+acc+'/'+encodeURIComponent(text));
+    let buf; const hit=await c.match(req);
+    if(hit) buf=await hit.arrayBuffer();
+    else{
+      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:'Say in a natural '+acc+' English accent, like a real person on the phone: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Charon'}}}}})});
+      if(!r.ok) return false;
+      const j=await r.json(), bin=atob(j.candidates[0].content.parts[0].inlineData.data), u8=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
+      buf=u8.buffer; await c.put(req,new Response(buf.slice(0)));
+    }
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)(); if(actx.state==='suspended') await actx.resume();
+    const i16=new Int16Array(buf), ab=actx.createBuffer(1,i16.length,24000), ch=ab.getChannelData(0);
+    for(let i=0;i<i16.length;i++) ch[i]=i16[i]/32768;
+    await new Promise(res=>{const s=actx.createBufferSource();s.buffer=ab;s.connect(actx.destination);s.onended=res;s.start();});
+    return true;
+  }catch(e){return false;}
+}
+async function speak(text){
+  if(await geminiSpeak(text)) return;
+  return new Promise(res=>{
+    if(!('speechSynthesis' in window)) return res();
+    const u=new SpeechSynthesisUtterance(text), lang=document.getElementById('accentSelect').value; u.lang=lang;
+    const sel=document.getElementById('voiceSelect').value;
+    const v=voices.find(x=>x.name===sel)||voices.find(x=>x.lang===lang)||voices.find(x=>/^en/.test(x.lang)); if(v) u.voice=v;
+    u.rate=0.92; u.onend=u.onerror=res; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  });
+}
 refreshKeyStatus();
 loadState();
 })();
@@ -808,7 +904,7 @@ loadState();
 <script>
 if('serviceWorker' in navigator){
   window.addEventListener('load', function(){
-    navigator.serviceWorker.register('sw.js').catch(function(){});
+    var had=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',function(){if(had)location.reload();});navigator.serviceWorker.register('sw.js').catch(function(){});
   });
 }
 </script>
