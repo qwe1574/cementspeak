@@ -128,7 +128,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
     <div class="topbar-row">
       <div>
         <div class="brand-title">Cement<span>Speak</span> AI</div>
-        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v4.2</div>
+        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v4.3</div>
       </div>
       <div class="status-chip"><span class="status-dot"></span><span>بدون إنترنت</span></div>
     </div>
@@ -195,6 +195,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
           <label class="hint" style="margin:0;">الصوت بالظبط:</label>
           <select id="voiceSelect"><option value="">(تحميل الأصوات...)</option></select>
         </div>
+        <div class="row" style="margin-top:8px;"><label class="hint" style="margin:0;"><input type="checkbox" id="humanVoice" checked style="width:auto;"> صوت بشري (أطبع، لكن أبطأ شوية — الغيه لو عايز سرعة)</label></div>
         <div class="row" style="margin-top:8px;"><label class="hint" style="margin:0;">سرعة الكلام:</label><select id="rateSel"><option value="0.7" selected>بطيء</option><option value="0.85">عادي</option><option value="1">سريع</option></select></div>
         <p class="hint" id="micSupportNote" style="margin-top:8px;"></p>
       </div>
@@ -289,12 +290,12 @@ document.getElementById('saveKeyBtn').addEventListener('click', ()=>{
   setGeminiKey(val); refreshKeyStatus(); toast('اتحفظ المفتاح');
 });
 let lastAIErr='';
-async function callGemini(prompt){
+async function callGemini(prompt,fast){
   const key=getGeminiKey(); if(!key){lastAIErr='مفيش مفتاح محفوظ';return null;}
-  const body=JSON.stringify({contents:[{parts:[{text:prompt}]}]});
+  const plain=JSON.stringify({contents:[{parts:[{text:prompt}]}]}), quick=JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{thinkingConfig:{thinkingLevel:'low'}}});
   lastAIErr='';
-  for(const m of ['gemini-3.5-flash','gemini-3.5-flash-lite','gemini-2.5-flash']){
-    for(const mode of ['h','q']){
+  for(const m of (fast?['gemini-3.5-flash-lite','gemini-3.5-flash','gemini-2.5-flash']:['gemini-3.5-flash','gemini-3.5-flash-lite','gemini-2.5-flash'])){
+    for(const mode of ['h','q']) for(const body of (fast?[quick,plain]:[plain])){
       try{
         const url='https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent'+(mode==='q'?'?key='+encodeURIComponent(key):'');
         const r=await fetch(url,{method:'POST',headers:mode==='h'?{'Content-Type':'application/json','x-goog-api-key':key}:{'Content-Type':'application/json'},body});
@@ -876,7 +877,7 @@ function runRecognition(turn,auto){
 let actx=null; const ACC={'en-GB':'British','en-US':'American','en-IN':'Indian'};
 document.addEventListener('pointerdown',()=>{try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume();}catch(e){}},{once:true});
 async function geminiSpeak(text){
-  const key=getGeminiKey(); if(!key||!window.caches) return false;
+  const key=getGeminiKey(); if(!key||!window.caches||!document.getElementById('humanVoice').checked) return false;
   try{
     const acc=ACC[document.getElementById('accentSelect').value]||'British', rate=document.getElementById('rateSel').value, pace={'0.7':'slowly and very clearly, pausing between phrases,','0.85':'clearly at a calm, unhurried pace,','1':'at a natural pace,'}[rate]||'slowly,';
     const c=await caches.open('cs-tts'), req=new Request('https://tts.local/'+acc+'/'+rate+'/'+encodeURIComponent(text));
@@ -939,7 +940,7 @@ async function startLive(){
   if(!getGeminiKey()){toast('محتاج مفتاح Gemini (تبويب بنك الجمل)');return;}
   const picked=pickDueSentences(scenarioCat,5); if(!picked.length){toast('ضيف جمل الأول');return;}
   const btn=document.getElementById('liveBtn'), lbl=btn.textContent; btn.disabled=true; btn.textContent='بيقرأ جملك ويجهّز الموقف...';
-  const plan=jl(await callGemini('You help an Egyptian cement-plant operator practise spoken English. Read these practice sentences and understand what they mean:\n'+picked.map(p=>'- '+p.text).join('\n')+'\n\nInvent ONE realistic workplace situation in a cement plant where a conversation about these topics would naturally happen. Reply ONLY JSON: {"role":"job title of the colleague you will play, e.g. Shift Supervisor","scene":"2 sentences in English describing the situation","scene_ar":"same in Egyptian Arabic","en":"your first spoken line (1-2 short sentences, a question that starts the discussion)","ar":"Arabic translation of that line"}'));
+  const plan=jl(await callGemini('You help an Egyptian cement-plant operator practise spoken English. Read these practice sentences and understand what they mean:\n'+picked.map(p=>'- '+p.text).join('\n')+'\n\nInvent ONE realistic workplace situation in a cement plant where a conversation about these topics would naturally happen. Reply ONLY JSON: {"role":"job title of the colleague you will play, e.g. Shift Supervisor","scene":"2 sentences in English describing the situation","scene_ar":"same in Egyptian Arabic","en":"your first spoken line (1-2 short sentences, a question that starts the discussion)","ar":"Arabic translation of that line"}',true));
   btn.disabled=false; btn.textContent=lbl;
   if(!plan||!plan.en){toast('فشل: '+lastAIErr,10000);return;}
   live={active:true,done:false,targets:picked,role:plan.role||'Supervisor',scene:plan.scene||'',hist:[],n:0,used:{}};
@@ -980,7 +981,7 @@ async function liveUser(txt){
   if(live.n>=7) return finishLive();
   setStatus('بيفكر...');
   const sys='You are a '+live.role+' at a cement plant in Egypt, speaking British English with a colleague who is practising spoken English (level B1). Situation: '+live.scene+' Rules: speak 1-2 SHORT natural sentences; ask only ONE question at a time; react to exactly what the person just said (agree, challenge, ask why or how); stay on topic and discuss it like a real technical conversation; if their answer is unclear or off-topic, ask them to clarify; never read the practice phrases yourself; steer the talk so they get a natural chance to say things like these practice phrases: '+live.targets.map(t=>'"'+t.text+'"').join(' | ')+'.';
-  const r=jl(await callGemini(sys+'\n\nConversation so far:\n'+live.hist.join('\n')+'\n\nReply ONLY JSON: {"en":"your next spoken line","ar":"Arabic translation of it"}'));
+  const r=jl(await callGemini(sys+'\n\nConversation so far:\n'+live.hist.join('\n')+'\n\nReply ONLY JSON: {"en":"your next spoken line","ar":"Arabic translation of it"}',true));
   if(!live.active) return;
   if(!r||!r.en){setStatus('مشكلة في الاتصال — جرّب تاني');liveTurn();return;}
   liveSay(r.en,r.ar);
