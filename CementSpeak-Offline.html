@@ -128,7 +128,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
     <div class="topbar-row">
       <div>
         <div class="brand-title">Cement<span>Speak</span> AI</div>
-        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v4</div>
+        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v4.1</div>
       </div>
       <div class="status-chip"><span class="status-dot"></span><span>بدون إنترنت</span></div>
     </div>
@@ -288,20 +288,22 @@ document.getElementById('saveKeyBtn').addEventListener('click', ()=>{
   if(!val || val.startsWith('•')){ toast('الصقي مفتاح جديد الأول'); return; }
   setGeminiKey(val); refreshKeyStatus(); toast('اتحفظ المفتاح');
 });
+let lastAIErr='';
 async function callGemini(prompt){
-  const key = getGeminiKey();
-  if(!key) return null;
-  try{
-    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(key), {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({contents:[{parts:[{text: prompt}]}]})
-    });
-    if(!resp.ok) return null;
-    const data = await resp.json();
-    const c = data.candidates && data.candidates[0];
-    const text = c && c.content && c.content.parts && c.content.parts[0] && c.content.parts[0].text;
-    return text || null;
-  }catch(e){ return null; }
+  const key=getGeminiKey(); if(!key){lastAIErr='مفيش مفتاح محفوظ';return null;}
+  const body=JSON.stringify({contents:[{parts:[{text:prompt}]}]});
+  for(const m of ['gemini-2.5-flash','gemini-2.5-flash-lite']){
+    for(const mode of ['h','q']){
+      try{
+        const url='https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent'+(mode==='q'?'?key='+encodeURIComponent(key):'');
+        const r=await fetch(url,{method:'POST',headers:mode==='h'?{'Content-Type':'application/json','x-goog-api-key':key}:{'Content-Type':'application/json'},body});
+        if(r.ok){const d=await r.json(),c=d.candidates&&d.candidates[0],t=c&&c.content&&c.content.parts&&c.content.parts[0]&&c.content.parts[0].text; if(t) return t; lastAIErr='رد فاضي'; continue;}
+        let msg=''; try{msg=(await r.json()).error.message;}catch(e){}
+        lastAIErr=r.status+' '+msg.slice(0,140);
+      }catch(e){lastAIErr='اتصال: '+e.message;}
+    }
+  }
+  return null;
 }
 function parseJsonLoose(text){
   if(!text) return null;
@@ -313,7 +315,7 @@ let state = { sentences: [] };
 let currentFilter = 'all', scenarioCat = 'all', scenario = null, stepIndex = 0;
 let recognition = null, listening = false;
 
-function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2600); }
+function toast(msg,ms){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),ms||2600); }
 function uid(){ return 's'+Math.random().toString(36).slice(2,9); }
 function normWords(s){ return (s||'').toLowerCase().replace(/[^\w\s']/g,' ').split(/\s+/).filter(Boolean); }
 function escapeHtml(s){ return (s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -880,7 +882,7 @@ async function geminiSpeak(text){
     let buf; const hit=await c.match(req);
     if(hit) buf=await hit.arrayBuffer();
     else{
-      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:'Say '+pace+' in a natural '+acc+' English accent, like a real person on the phone: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Charon'}}}}})});
+      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:'Say '+pace+' in a natural '+acc+' English accent, like a real person on the phone: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Charon'}}}}})});
       if(!r.ok) return false;
       const j=await r.json(), bin=atob(j.candidates[0].content.parts[0].inlineData.data), u8=new Uint8Array(bin.length);
       for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
@@ -938,7 +940,7 @@ async function startLive(){
   const btn=document.getElementById('liveBtn'), lbl=btn.textContent; btn.disabled=true; btn.textContent='بيقرأ جملك ويجهّز الموقف...';
   const plan=jl(await callGemini('You help an Egyptian cement-plant operator practise spoken English. Read these practice sentences and understand what they mean:\n'+picked.map(p=>'- '+p.text).join('\n')+'\n\nInvent ONE realistic workplace situation in a cement plant where a conversation about these topics would naturally happen. Reply ONLY JSON: {"role":"job title of the colleague you will play, e.g. Shift Supervisor","scene":"2 sentences in English describing the situation","scene_ar":"same in Egyptian Arabic","en":"your first spoken line (1-2 short sentences, a question that starts the discussion)","ar":"Arabic translation of that line"}'));
   btn.disabled=false; btn.textContent=lbl;
-  if(!plan||!plan.en){toast('الذكاء الاصطناعي مارجعش رد — اتأكد من النت والمفتاح');return;}
+  if(!plan||!plan.en){toast('فشل: '+lastAIErr,10000);return;}
   live={active:true,done:false,targets:picked,role:plan.role||'Supervisor',scene:plan.scene||'',hist:[],n:0,used:{}};
   scenario={title:'محادثة ذكية',role_name:live.role,category:picked[0].category,turns:[]};
   document.getElementById('stage').style.display='';
