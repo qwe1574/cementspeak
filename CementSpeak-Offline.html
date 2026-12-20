@@ -128,7 +128,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
     <div class="topbar-row">
       <div>
         <div class="brand-title">Cement<span>Speak</span> AI</div>
-        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v3</div>
+        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v4</div>
       </div>
       <div class="status-chip"><span class="status-dot"></span><span>بدون إنترنت</span></div>
     </div>
@@ -183,6 +183,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
           <select id="numSentences"><option>3</option><option selected>4</option><option>5</option><option>6</option></select>
         </div>
         <button class="btn btn-amber btn-block" id="genBtn" style="margin-top:12px;">🎬 ابني السيناريو</button>
+        <button class="btn btn-block" id="liveBtn" style="margin-top:8px;border-color:var(--teal);color:var(--teal);">🧠 محادثة ذكية بالذكاء الاصطناعي (محتاجة نت)</button>
       </div>
       <div class="panel" id="voiceSettingsPanel">
         <p class="panel-title">إعدادات الصوت</p>
@@ -635,6 +636,7 @@ function setStatus(t){ document.getElementById('callStatus').textContent = t; }
 
 async function startScenarioPlayer(){
   document.getElementById('stage').style.display = '';
+  {const rb=document.getElementById('restartBtn'); if(rb) rb.remove(); document.getElementById('callControls').style.display='';}
   document.getElementById('scenarioTitle').textContent = scenario.title;
   document.getElementById('callRoleName').textContent = scenario.role_name;
   document.getElementById('callAvatar').textContent = scenario.role_name.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
@@ -657,6 +659,7 @@ async function startScenarioPlayer(){
   playNext();
 }
 document.getElementById('endCallBtn').addEventListener('click', ()=>{
+  if(live.active){finishLive();return;}
   clearInterval(callTimerHandle); clearTimeout(advanceTimer);
   window.speechSynthesis && window.speechSynthesis.cancel();
   if(recognition){ try{ recognition.abort(); }catch(e){} }
@@ -675,7 +678,7 @@ async function playNext(){
   renderDots();
   if(stepIndex >= scenario.turns.length){
     setStatus('خلصت المكالمة'); setCaption('AI', '🏁 خلّصتِ الموقف ده. جاهزة لموقف جديد؟', true);
-    document.getElementById('callControls').innerHTML = '<button class="btn btn-amber btn-block" id="restartBtn">🎬 موقف جديد</button>';
+    document.getElementById('callControls').style.display='none'; document.getElementById('captionBox').insertAdjacentHTML('afterend','<button class="btn btn-amber btn-block" id="restartBtn" style="margin-top:14px;">🎬 موقف جديد</button>');
     document.getElementById('restartBtn').onclick = ()=>{ document.getElementById('stage').style.display='none'; document.getElementById('setupPanel').scrollIntoView({behavior:'smooth'}); };
     clearInterval(callTimerHandle); renderDashboard(); return;
   }
@@ -862,7 +865,7 @@ function runRecognition(turn,auto){
       if(e.error==='not-allowed'&&auto&&!needGesture){needGesture=true;setStatus('اضغط 🎙️ وتكلم');mic.style.animation='pulse 1.1s infinite';return;}
       document.getElementById('micBanner').innerHTML='<div class="mic-banner">🎙️ '+micHelp(e.error)+'</div>';
       document.getElementById('typeFallback').style.display='flex'; setStatus('جرّب تاني أو اكتب');};
-    r.onend=()=>{done(); if(txt.trim()) handleAttempt(turn,txt.trim());};
+    r.onend=()=>{done(); if(txt.trim()) (turn.live?liveUser(txt.trim()):handleAttempt(turn,txt.trim()));};
     r.start();
   }catch(e){done();useTyping=true;document.getElementById('typeFallback').style.display='flex';}
 }
@@ -924,6 +927,72 @@ function pickDueSentences(catKey,n){
   return [head].concat(rest).slice(0,Math.min(n,pool.length)).sort((a,b)=>stageOf(a.text)-stageOf(b.text));
 }
 document.getElementById('replayBtn').onclick=()=>{if(busy||!lastSpoken)return; if(listening&&recognition){try{recognition.abort();}catch(e){}} speak(lastSpoken,false);};
+/* ===== v4: live AI conversation (understands the sentences, reacts to what you say) ===== */
+let live={active:false};
+document.getElementById('liveBtn').onclick=startLive;
+const jl=t=>parseJsonLoose(t);
+const esc=escapeHtml;
+async function startLive(){
+  if(!getGeminiKey()){toast('محتاج مفتاح Gemini (تبويب بنك الجمل)');return;}
+  const picked=pickDueSentences(scenarioCat,5); if(!picked.length){toast('ضيف جمل الأول');return;}
+  const btn=document.getElementById('liveBtn'), lbl=btn.textContent; btn.disabled=true; btn.textContent='بيقرأ جملك ويجهّز الموقف...';
+  const plan=jl(await callGemini('You help an Egyptian cement-plant operator practise spoken English. Read these practice sentences and understand what they mean:\n'+picked.map(p=>'- '+p.text).join('\n')+'\n\nInvent ONE realistic workplace situation in a cement plant where a conversation about these topics would naturally happen. Reply ONLY JSON: {"role":"job title of the colleague you will play, e.g. Shift Supervisor","scene":"2 sentences in English describing the situation","scene_ar":"same in Egyptian Arabic","en":"your first spoken line (1-2 short sentences, a question that starts the discussion)","ar":"Arabic translation of that line"}'));
+  btn.disabled=false; btn.textContent=lbl;
+  if(!plan||!plan.en){toast('الذكاء الاصطناعي مارجعش رد — اتأكد من النت والمفتاح');return;}
+  live={active:true,done:false,targets:picked,role:plan.role||'Supervisor',scene:plan.scene||'',hist:[],n:0,used:{}};
+  scenario={title:'محادثة ذكية',role_name:live.role,category:picked[0].category,turns:[]};
+  document.getElementById('stage').style.display='';
+  {const rb=document.getElementById('restartBtn'); if(rb) rb.remove(); document.getElementById('callControls').style.display='';}
+  document.getElementById('scenarioTitle').textContent='محادثة ذكية'; document.getElementById('callRoleName').textContent=live.role;
+  document.getElementById('callAvatar').textContent=live.role.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+  document.getElementById('transcriptLog').innerHTML=''; document.getElementById('typeFallback').style.display='none'; document.getElementById('micBanner').innerHTML=''; document.getElementById('progressDots').innerHTML='';
+  document.getElementById('micCallBtn').style.display=SR?'':'none';
+  useTyping=false; callSeconds=0; clearInterval(callTimerHandle);
+  callTimerHandle=setInterval(()=>{callSeconds++;document.getElementById('callTimer').textContent=fmtTime(callSeconds);},1000);
+  document.getElementById('stage').scrollIntoView({behavior:'smooth',block:'start'});
+  liveSay(plan.en,plan.ar,plan.scene_ar);
+}
+async function liveSay(en,ar,scene){
+  live.hist.push('Colleague: '+en); logTranscript('AI',en);
+  document.getElementById('callAvatar').classList.add('pulse'); setStatus('بيتكلم...');
+  setCaption('AI',(scene?'<div style="color:var(--text-muted);font-size:12px;margin-bottom:8px;direction:rtl;text-align:right;">📍 '+esc(scene)+'</div>':'')+esc(en)+(ar?'<div style="color:var(--text-muted);font-size:12.5px;margin-top:6px;direction:rtl;text-align:right;">'+esc(ar)+'</div>':''),false);
+  await speak(en);
+  document.getElementById('callAvatar').classList.remove('pulse');
+  if(live.active) liveTurn();
+}
+function liveTurn(){
+  setStatus('دورك — اتكلم بحرية'); setCaption('YOU','<span class="caption-target">رد على السؤال بالإنجليزي بأي طريقة، وحاول تستخدم جملك.</span>',true);
+  const mic=document.getElementById('micCallBtn'), tf=document.getElementById('typeFallback'), input=document.getElementById('typedAnswer2'), turn={live:true};
+  mic.onclick=()=>runRecognition(turn,false); input.value='';
+  document.getElementById('typedSend2').onclick=()=>{const v=input.value.trim(); if(v){tf.style.display='none';liveUser(v);}};
+  if(!SR||useTyping){tf.style.display='flex';return;}
+  if(needGesture){setStatus('اضغط 🎙️ وتكلم');mic.style.animation='pulse 1.1s infinite';return;}
+  setTimeout(()=>runRecognition(turn,true),700);
+}
+async function liveUser(txt){
+  if(!live.active) return;
+  live.hist.push('Operator: '+txt); logTranscript('YOU',txt); live.n++;
+  live.targets.forEach(t=>{const sc=scoreAttempt(t.text,txt).score; if(sc>=70&&!(live.used[t.id]>=sc)) live.used[t.id]=sc;});
+  setCaption('YOU',esc(txt),false);
+  if(live.n>=7) return finishLive();
+  setStatus('بيفكر...');
+  const sys='You are a '+live.role+' at a cement plant in Egypt, speaking British English with a colleague who is practising spoken English (level B1). Situation: '+live.scene+' Rules: speak 1-2 SHORT natural sentences; ask only ONE question at a time; react to exactly what the person just said (agree, challenge, ask why or how); stay on topic and discuss it like a real technical conversation; if their answer is unclear or off-topic, ask them to clarify; never read the practice phrases yourself; steer the talk so they get a natural chance to say things like these practice phrases: '+live.targets.map(t=>'"'+t.text+'"').join(' | ')+'.';
+  const r=jl(await callGemini(sys+'\n\nConversation so far:\n'+live.hist.join('\n')+'\n\nReply ONLY JSON: {"en":"your next spoken line","ar":"Arabic translation of it"}'));
+  if(!live.active) return;
+  if(!r||!r.en){setStatus('مشكلة في الاتصال — جرّب تاني');liveTurn();return;}
+  liveSay(r.en,r.ar);
+}
+async function finishLive(){
+  if(live.done) return; live.done=true;
+  window.speechSynthesis&&speechSynthesis.cancel(); if(recognition){try{recognition.abort();}catch(e){}}
+  clearInterval(callTimerHandle); setStatus('بيجهّز التقييم...'); setCaption('AI','<span class="spinner"></span>',true);
+  Object.keys(live.used).forEach(id=>updateSentenceStats(id,live.used[id])); saveState();
+  const fb=jl(await callGemini('An Egyptian cement-plant operator practised spoken English (B1). Transcript:\n'+live.hist.join('\n')+'\n\nGive feedback. Reply ONLY JSON: {"summary_ar":"2-3 warm encouraging sentences in Egyptian Arabic about content and fluency","corrections":[{"said":"exact phrase the operator said that had a grammar or word-choice mistake","better":"corrected natural version","note_ar":"short reason in Arabic"}]} Max 4 corrections, only real mistakes, empty array if none.'));
+  const used=live.targets.filter(t=>live.used[t.id]).length;
+  let html=fb?'<div style="direction:rtl;text-align:right;font-size:13px;line-height:1.7;">'+esc(fb.summary_ar||'')+'</div>'+(fb.corrections||[]).slice(0,4).map(c=>'<div style="margin-top:8px;">✗ '+esc(c.said||'')+'<br>✓ <b>'+esc(c.better||'')+'</b><div style="direction:rtl;text-align:right;color:var(--text-muted);font-size:12px;">'+esc(c.note_ar||'')+'</div></div>').join(''):'خلصت المحادثة.';
+  html+='<div style="margin-top:10px;font-size:12px;color:var(--teal);direction:rtl;text-align:right;">استخدمت '+used+' من '+live.targets.length+' جمل مستهدفة</div>';
+  setStatus('التقييم'); setCaption('AI',html,false); live.active=false; renderDashboard();
+}
 refreshKeyStatus();
 loadState();
 })();
