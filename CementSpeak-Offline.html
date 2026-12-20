@@ -128,7 +128,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
     <div class="topbar-row">
       <div>
         <div class="brand-title">Cement<span>Speak</span> AI</div>
-        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v2</div>
+        <div class="brand-sub">نسخة مستقلة — بياناتك على جهازك بس • v3</div>
       </div>
       <div class="status-chip"><span class="status-dot"></span><span>بدون إنترنت</span></div>
     </div>
@@ -194,6 +194,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
           <label class="hint" style="margin:0;">الصوت بالظبط:</label>
           <select id="voiceSelect"><option value="">(تحميل الأصوات...)</option></select>
         </div>
+        <div class="row" style="margin-top:8px;"><label class="hint" style="margin:0;">سرعة الكلام:</label><select id="rateSel"><option value="0.7" selected>بطيء</option><option value="0.85">عادي</option><option value="1">سريع</option></select></div>
         <p class="hint" id="micSupportNote" style="margin-top:8px;"></p>
       </div>
       <div class="stage" id="stage" style="display:none;">
@@ -205,6 +206,7 @@ select{ background:var(--bg-2); color:var(--text); border:1px solid var(--line);
           <div class="caption-box" id="captionBox"><span class="caption-target">استنى شوية...</span></div>
           <div class="call-controls" id="callControls">
             <button class="end-btn" id="endCallBtn" title="إنهاء المكالمة">📴</button>
+            <button class="type-toggle-btn" id="replayBtn" title="اسمع تاني">🔁</button>
             <button class="mic-call-btn" id="micCallBtn" title="اتكلم">🎙️</button>
             <button class="type-toggle-btn" id="typeToggleBtn" title="اكتب بدل الكلام">⌨️</button>
           </div>
@@ -511,7 +513,7 @@ document.getElementById('genBtn').addEventListener('click', async ()=>{
     const prompt = 'Build a short workplace roleplay dialogue for an English-practice app used by a cement-plant kiln operator in Egypt preparing for a "Kiln Section Head" promotion interview.\n'+
       'Situation category: '+catKey+'. Counterpart role: "'+roleName+'".\n\n'+
       'These sentences MUST each appear verbatim, unmodified, exactly once, as one of the operator\'s ("YOU") lines:\n'+list+'\n\n'+
-      'Write a natural 6-10 line English dialogue between "'+roleName+'" and "YOU" set at a cement plant, that leads naturally into each required sentence with a logically matching cue. Add short realistic counterpart lines. Clear professional B1-B2 English.\n\n'+
+      'Write a natural 6-10 line English dialogue between "'+roleName+'" and "YOU" set at a cement plant, that leads naturally into each required sentence with a logically matching cue. The required sentences are independent, so REORDER them into the most logical story (problem, checks, decision, action) and make every counterpart line a natural question or reaction that directly leads to the next sentence. Add short realistic counterpart lines. Clear professional B1-B2 English.\n\n'+
       'Reply with ONLY raw JSON, no markdown fences:\n'+
       '{"title":"short scene title","role_name":"'+roleName+'","turns":[{"speaker":"AI","text":"..."},{"speaker":"YOU","text":"exact sentence 1","sentence_index":1}, ...]}\n'+
       'sentence_index is the 1-based number from the required list above for YOU turns that use one of them, otherwise omit it. Every required sentence must appear exactly once, verbatim.';
@@ -835,7 +837,8 @@ async function probeMic(){return SR?{ok:true}:{ok:false,msg:'المتصفح ده
 function micHelp(c){return {'not-allowed':'الميكروفون ممنوع. من Chrome: إعدادات الموقع ← الميكروفون ← السماح لهذا الموقع.','service-not-allowed':'خدمة التعرف على الصوت مش متاحة على الجهاز.','no-speech':'مسمعتش صوت. اضغط 🎙️ وكلّم تاني.','audio-capture':'مفيش ميكروفون شغال.','network':'التعرف على الصوت محتاج إنترنت (أو حزمة أوفلاين من إعدادات جوجل).','language-not-supported':'اللغة دي مش متاحة للتعرف على الصوت.'}[c]||('مشكلة في الميكروفون ('+c+')');}
 function handleYouTurn(turn){
   setStatus('دورك'); document.getElementById('callAvatar').classList.remove('pulse');
-  setCaption('YOU','قول: <b style="color:var(--text);">'+escapeHtml(turn.text)+'</b>',true);
+  setCaption('YOU','قول: <b style="color:var(--text);">'+escapeHtml(turn.text)+'</b><br><button class="btn btn-sm" id="hearBtn" style="margin-top:8px;">🔊 اسمع الجملة</button>',true);
+  document.getElementById('hearBtn').onclick=()=>{if(busy)return; if(listening&&recognition){try{recognition.abort();}catch(e){}} speak(turn.text,false);};
   const mic=document.getElementById('micCallBtn'), tf=document.getElementById('typeFallback'), input=document.getElementById('typedAnswer2');
   mic.onclick=()=>runRecognition(turn,false); input.value='';
   document.getElementById('typedSend2').onclick=()=>{const v=input.value.trim(); if(v){tf.style.display='none';handleAttempt(turn,v);}};
@@ -869,12 +872,12 @@ document.addEventListener('pointerdown',()=>{try{actx=actx||new (window.AudioCon
 async function geminiSpeak(text){
   const key=getGeminiKey(); if(!key||!window.caches) return false;
   try{
-    const acc=ACC[document.getElementById('accentSelect').value]||'British';
-    const c=await caches.open('cs-tts'), req=new Request('https://tts.local/'+acc+'/'+encodeURIComponent(text));
+    const acc=ACC[document.getElementById('accentSelect').value]||'British', rate=document.getElementById('rateSel').value, pace={'0.7':'slowly and very clearly, pausing between phrases,','0.85':'clearly at a calm, unhurried pace,','1':'at a natural pace,'}[rate]||'slowly,';
+    const c=await caches.open('cs-tts'), req=new Request('https://tts.local/'+acc+'/'+rate+'/'+encodeURIComponent(text));
     let buf; const hit=await c.match(req);
     if(hit) buf=await hit.arrayBuffer();
     else{
-      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:'Say in a natural '+acc+' English accent, like a real person on the phone: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Charon'}}}}})});
+      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:'Say '+pace+' in a natural '+acc+' English accent, like a real person on the phone: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Charon'}}}}})});
       if(!r.ok) return false;
       const j=await r.json(), bin=atob(j.candidates[0].content.parts[0].inlineData.data), u8=new Uint8Array(bin.length);
       for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
@@ -887,16 +890,40 @@ async function geminiSpeak(text){
     return true;
   }catch(e){return false;}
 }
-async function speak(text){
+let lastSpoken='',busy=false;
+async function speak(text,track=true){ if(track) lastSpoken=text; busy=true; try{ await speakInner(text); } finally{ busy=false; } }
+async function speakInner(text){
   if(await geminiSpeak(text)) return;
   return new Promise(res=>{
     if(!('speechSynthesis' in window)) return res();
     const u=new SpeechSynthesisUtterance(text), lang=document.getElementById('accentSelect').value; u.lang=lang;
     const sel=document.getElementById('voiceSelect').value;
     const v=voices.find(x=>x.name===sel)||voices.find(x=>x.lang===lang)||voices.find(x=>/^en/.test(x.lang)); if(v) u.voice=v;
-    u.rate=0.92; u.onend=u.onerror=res; speechSynthesis.cancel(); speechSynthesis.speak(u);
+    u.rate=parseFloat(document.getElementById('rateSel').value)||0.7; u.onend=u.onerror=res; speechSynthesis.cancel(); speechSynthesis.speak(u);
   });
 }
+/* ===== v3: related sentences, story order, replay ===== */
+const STOPW=new Set(['there','their','these','those','which','would','could','should','about','because','before','after','while','where','being','during','within','without']);
+const kwOf=t=>new Set((t.toLowerCase().match(/[a-z]{5,}/g)||[]).filter(w=>!STOPW.has(w)));
+function stageOf(t){const l=t.toLowerCase();
+  if(/^(good (morning|afternoon|evening)|hello|hi)\b/.test(l)) return 0;
+  if(/^(i|we)('ve| have) (\w+ed|been|done|seen|found)\b|^(i|we) (checked|replaced|inspected|started|stopped|adjusted)\b/.test(l)) return 2;
+  if(/\?$/.test(t)) return 2.5;
+  if(/^(i'll|i will|i'm going to|i am going to)\b/.test(l)) return 5;
+  if(/\b(can't|cannot|won't|unable|not possible|impossible)\b/.test(l)) return 4;
+  if(/^(we need|we have to|we should|we must|let's|if|when|check|increase|decrease|reduce|open|close|start|stop|make sure|please|inspect|replace|monitor|reset|adjust|keep|wait|call|inform|report|use|wear|avoid|do not|don't)\b/.test(l)) return 3;
+  return 1;
+}
+function pickDueSentences(catKey,n){
+  let pool=state.sentences.filter(s=>catKey==='all'||s.category===catKey);
+  if(!pool.length) return [];
+  const rank=st=>st==='new'?0:st==='practiced'?1:2, tm=s=>s.lastPracticed?new Date(s.lastPracticed).getTime():0;
+  pool=pool.slice().sort((a,b)=>rank(a.status)-rank(b.status)||tm(a)-tm(b));
+  const head=pool[0], hk=kwOf(head.text);
+  const rest=pool.slice(1).map(s=>({s,o:[...kwOf(s.text)].filter(w=>hk.has(w)).length+(s.category===head.category?0.5:0)})).sort((a,b)=>b.o-a.o).map(x=>x.s);
+  return [head].concat(rest).slice(0,Math.min(n,pool.length)).sort((a,b)=>stageOf(a.text)-stageOf(b.text));
+}
+document.getElementById('replayBtn').onclick=()=>{if(busy||!lastSpoken)return; if(listening&&recognition){try{recognition.abort();}catch(e){}} speak(lastSpoken,false);};
 refreshKeyStatus();
 loadState();
 })();
